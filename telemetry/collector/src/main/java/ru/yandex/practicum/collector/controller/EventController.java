@@ -1,44 +1,61 @@
 package ru.yandex.practicum.collector.controller;
 
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.validation.Valid;
+import com.google.protobuf.Empty;
+import io.grpc.Status;
+import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.kafka.common.KafkaException;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.bind.annotation.RestController;
-import ru.yandex.practicum.collector.model.hub.HubEvent;
-import ru.yandex.practicum.collector.model.sensor.SensorEvent;
+import net.devh.boot.grpc.server.service.GrpcService;
+import org.apache.kafka.common.errors.RetriableException;
 import ru.yandex.practicum.collector.service.EventService;
+import ru.yandex.practicum.grpc.telemetry.collector.CollectorControllerGrpc;
+import ru.yandex.practicum.grpc.telemetry.event.HubEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.SensorEventProto;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.Supplier;
 
 @Slf4j
-@RestController
-@RequestMapping("/events")
+@GrpcService
 @RequiredArgsConstructor
-public class EventController {
+public class EventController extends CollectorControllerGrpc.CollectorControllerImplBase {
     private final EventService service;
 
-    @PostMapping("/sensors")
-    public CompletableFuture<Void> collectSensorEvent(@Valid @RequestBody SensorEvent event) {
-        return service.collect(event);
+    @Override
+    public void collectSensorEvent(SensorEventProto request, StreamObserver<Empty> responseObserver) {
+        collect(() -> service.collect(request), responseObserver);
     }
 
-    @PostMapping("/hubs")
-    public CompletableFuture<Void> collectHubEvent(@Valid @RequestBody HubEvent event) {
-        return service.collect(event);
+    @Override
+    public void collectHubEvent(HubEventProto request, StreamObserver<Empty> responseObserver) {
+        collect(() -> service.collect(request), responseObserver);
     }
 
-    @ExceptionHandler(KafkaException.class)
-    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
-    public void kafkaUnavailable(HttpServletRequest request, KafkaException exception) {
-        log.warn("Returning HTTP 503 for {} {} after Kafka failure: {}",
-                request.getMethod(), request.getRequestURI(), exception.getClass().getSimpleName());
+    private void collect(Supplier<CompletableFuture<Void>> publish, StreamObserver<Empty> observer) {
+        CompletableFuture<Void> result;
+        try {
+            result = publish.get();
+        } catch (IllegalArgumentException e) {
+            log.warn("Invalid event: {}", e.getMessage());
+            observer.onError(Status.INVALID_ARGUMENT.withDescription("Invalid event").withCause(e).asRuntimeException());
+            return;
+        } catch (RuntimeException e) {
+            log.error("Failed to process event", e);
+            observer.onError(Status.INTERNAL.withDescription("Event processing failed").withCause(e).asRuntimeException());
+            return;
+        }
+
+        result.whenComplete((ignored, error) -> {
+            if (error != null) {
+                Throwable cause = error instanceof CompletionException ? error.getCause() : error;
+                Status status = cause instanceof RetriableException ? Status.UNAVAILABLE : Status.INTERNAL;
+                log.warn("Failed to publish event, returning gRPC status {}", status.getCode());
+                observer.onError(status.withDescription("Event delivery failed").withCause(cause).asRuntimeException());
+                return;
+            }
+            observer.onNext(Empty.getDefaultInstance());
+            observer.onCompleted();
+        });
     }
 }

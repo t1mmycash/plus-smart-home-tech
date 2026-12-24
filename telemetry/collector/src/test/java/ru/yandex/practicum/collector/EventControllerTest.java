@@ -1,22 +1,50 @@
 package ru.yandex.practicum.collector;
 
+import com.google.protobuf.Empty;
+import com.google.protobuf.Timestamp;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import io.grpc.Server;
+import io.grpc.ServerBuilder;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.grpc.stub.StreamObserver;
 import org.apache.avro.io.DecoderFactory;
 import org.apache.avro.specific.SpecificDatumReader;
 import org.apache.avro.specific.SpecificRecordBase;
 import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import ru.yandex.practicum.collector.config.EventTopics;
 import ru.yandex.practicum.collector.controller.EventController;
 import ru.yandex.practicum.collector.kafka.KafkaEventProducer;
 import ru.yandex.practicum.collector.mapper.HubEventMapper;
 import ru.yandex.practicum.collector.mapper.SensorEventMapper;
 import ru.yandex.practicum.collector.service.EventService;
+import ru.yandex.practicum.grpc.telemetry.collector.CollectorControllerGrpc;
+import ru.yandex.practicum.grpc.telemetry.event.ActionTypeProto;
+import ru.yandex.practicum.grpc.telemetry.event.ClimateSensorProto;
+import ru.yandex.practicum.grpc.telemetry.event.ConditionOperationProto;
+import ru.yandex.practicum.grpc.telemetry.event.ConditionTypeProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceActionProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceAddedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceRemovedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.DeviceTypeProto;
+import ru.yandex.practicum.grpc.telemetry.event.HubEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.LightSensorProto;
+import ru.yandex.practicum.grpc.telemetry.event.MotionSensorProto;
+import ru.yandex.practicum.grpc.telemetry.event.ScenarioAddedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.ScenarioConditionProto;
+import ru.yandex.practicum.grpc.telemetry.event.ScenarioRemovedEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.SensorEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.SwitchSensorProto;
+import ru.yandex.practicum.grpc.telemetry.event.TemperatureSensorProto;
 import ru.yandex.practicum.kafka.serializer.AvroSerializer;
 import ru.yandex.practicum.kafka.telemetry.event.ActionTypeAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ClimateSensorAvro;
@@ -36,158 +64,225 @@ import ru.yandex.practicum.kafka.telemetry.event.SensorEventAvro;
 import ru.yandex.practicum.kafka.telemetry.event.SwitchSensorAvro;
 import ru.yandex.practicum.kafka.telemetry.event.TemperatureSensorAvro;
 
+import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class EventControllerTest {
     private static final Instant TIME = Instant.parse("2024-08-06T15:11:24.157Z");
+    private static final Timestamp TIMESTAMP = Timestamp.newBuilder()
+            .setSeconds(TIME.getEpochSecond()).setNanos(TIME.getNano()).build();
     private static final EventTopics TOPICS = new EventTopics("telemetry.sensors.v1", "telemetry.hubs.v1");
     private final AvroSerializer serializer = new AvroSerializer();
     private final MockProducer<String, SpecificRecordBase> kafka =
-            new MockProducer<>(false, new StringSerializer(), serializer);
-    private MockMvc mvc;
+            new MockProducer<>(true, new StringSerializer(), serializer);
+    private final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
+    private Server server;
+    private ManagedChannel channel;
+    private CollectorControllerGrpc.CollectorControllerBlockingStub client;
+
+    @BeforeAll
+    void startServer() throws IOException {
+        context.scan("ru.yandex.practicum.collector.handler", "ru.yandex.practicum.collector.mapper");
+        context.registerBean(EventTopics.class, () -> TOPICS);
+        context.registerBean(KafkaEventProducer.class, () -> new KafkaEventProducer(kafka));
+        context.register(EventService.class, EventController.class);
+        context.refresh();
+        server = ServerBuilder.forPort(0).addService(context.getBean(EventController.class)).build().start();
+        channel = ManagedChannelBuilder.forAddress("127.0.0.1", server.getPort()).usePlaintext().build();
+    }
 
     @BeforeEach
     void setUp() {
-        var service = new EventService(new SensorEventMapper(), new HubEventMapper(),
-                new KafkaEventProducer(kafka), TOPICS);
-        mvc = MockMvcBuilders.standaloneSetup(new EventController(service)).build();
+        kafka.clear();
+        kafka.sendException = null;
+        client = CollectorControllerGrpc.newBlockingStub(channel).withDeadlineAfter(5, TimeUnit.SECONDS);
     }
 
-    @Test
-    void collectsClimate() throws Exception {
-        checkSensor("""
-                "temperatureC":-3,"humidity":54,"co2Level":540,"type":"CLIMATE_SENSOR_EVENT"
-                """, new ClimateSensorAvro(-3, 54, 540));
-    }
-
-    @Test
-    void collectsLight() throws Exception {
-        checkSensor("""
-                "type":"LIGHT_SENSOR_EVENT","linkQuality":75,"luminosity":59
-                """, new LightSensorAvro(75, 59));
-    }
-
-    @Test
-    void collectsMotion() throws Exception {
-        checkSensor("""
-                "type":"MOTION_SENSOR_EVENT","linkQuality":75,"motion":true,"voltage":230
-                """, new MotionSensorAvro(75, true, 230));
-    }
-
-    @Test
-    void collectsSwitch() throws Exception {
-        checkSensor("""
-                "type":"SWITCH_SENSOR_EVENT","state":false
-                """, new SwitchSensorAvro(false));
-    }
-
-    @Test
-    void collectsTemperature() throws Exception {
-        checkSensor("""
-                "type":"TEMPERATURE_SENSOR_EVENT","temperatureC":0,"temperatureF":32
-                """, new TemperatureSensorAvro(0, 32));
-    }
-
-    @Test
-    void addsDevice() throws Exception {
-        checkHub("""
-                "type":"DEVICE_ADDED","id":"s","deviceType":"LIGHT_SENSOR"
-                """, new DeviceAddedEventAvro("s", DeviceTypeAvro.LIGHT_SENSOR));
-    }
-
-    @Test
-    void removesDevice() throws Exception {
-        checkHub("""
-                "type":"DEVICE_REMOVED","id":"s"
-                """, new DeviceRemovedEventAvro("s"));
-    }
-
-    @Test
-    void addsScenarioWithTypedValues() throws Exception {
-        checkHub("""
-                "type":"SCENARIO_ADDED","name":"Свет",
-                "conditions":[
-                    {"sensorId":"m","type":"MOTION","operation":"EQUALS","value":1},
-                    {"sensorId":"l","type":"LUMINOSITY","operation":"LOWER_THAN","value":30},
-                    {"sensorId":"s","type":"SWITCH","operation":"EQUALS","value":0},
-                    {"sensorId":"x","type":"TEMPERATURE","operation":"GREATER_THAN"}
-                ],
-                "actions":[
-                    {"sensorId":"lamp","type":"ACTIVATE"},
-                    {"sensorId":"heater","type":"SET_VALUE","value":21}
-                ]
-                """, new ScenarioAddedEventAvro("Свет", List.of(
-                new ScenarioConditionAvro("m", ConditionTypeAvro.MOTION, ConditionOperationAvro.EQUALS, true),
-                new ScenarioConditionAvro("l", ConditionTypeAvro.LUMINOSITY, ConditionOperationAvro.LOWER_THAN, 30),
-                new ScenarioConditionAvro("s", ConditionTypeAvro.SWITCH, ConditionOperationAvro.EQUALS, false),
-                new ScenarioConditionAvro("x", ConditionTypeAvro.TEMPERATURE, ConditionOperationAvro.GREATER_THAN, null)
-        ), List.of(new DeviceActionAvro("lamp", ActionTypeAvro.ACTIVATE, null),
-                new DeviceActionAvro("heater", ActionTypeAvro.SET_VALUE, 21))));
-    }
-
-    @Test
-    void removesScenario() throws Exception {
-        checkHub("""
-                "type":"SCENARIO_REMOVED","name":"Свет"
-                """, new ScenarioRemovedEventAvro("Свет"));
-    }
-
-    @Test
-    void rejectsInvalidEventsBeforePublishing() throws Exception {
-        for (String body : List.of("""
-                {"hubId":"h","id":"s","type":"SWITCH_SENSOR_EVENT"}
-                """, """
-                {"hubId":"h","id":"s","type":"UNKNOWN"}
-                """, """
-                {"hubId":" ","id":"s","type":"LIGHT_SENSOR_EVENT"}
-                """, """
-                {"hubId":"h","id":"s"}
-                """)) {
-            mvc.perform(post("/events/sensors").contentType(MediaType.APPLICATION_JSON).content(body))
-                    .andExpect(status().isBadRequest());
+    @AfterAll
+    void stopServer() throws InterruptedException {
+        if (channel != null) {
+            channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
         }
-        mvc.perform(post("/events/hubs").contentType(MediaType.APPLICATION_JSON).content("""
-                {"type":"SCENARIO_ADDED","name":"test","hubId":"h","conditions":[],"actions":[{"type":"ACTIVATE"}]}
-                """)).andExpect(status().isBadRequest());
-        mvc.perform(post("/events/hubs").contentType(MediaType.APPLICATION_JSON).content("""
-                {"type":"SCENARIO_REMOVED","name":"ab","hubId":"h"}
-                """)).andExpect(status().isBadRequest());
+        if (server != null) {
+            server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        }
+        context.close();
+        kafka.close();
+    }
+
+    @Test
+    void collectsClimate() throws IOException {
+        checkSensor(sensor().setClimateSensor(ClimateSensorProto.newBuilder()
+                .setTemperatureC(-3).setHumidity(54).setCo2Level(540)), new ClimateSensorAvro(-3, 54, 540));
+    }
+
+    @Test
+    void collectsLight() throws IOException {
+        checkSensor(sensor().setLightSensor(LightSensorProto.newBuilder().setLinkQuality(75).setLuminosity(59)),
+                new LightSensorAvro(75, 59));
+    }
+
+    @Test
+    void collectsMotion() throws IOException {
+        checkSensor(sensor().setMotionSensor(MotionSensorProto.newBuilder()
+                .setLinkQuality(36).setMotion(true).setVoltage(220)), new MotionSensorAvro(36, true, 220));
+    }
+
+    @Test
+    void collectsSwitch() throws IOException {
+        checkSensor(sensor().setSwitchSensor(SwitchSensorProto.newBuilder().setState(false)),
+                new SwitchSensorAvro(false));
+    }
+
+    @Test
+    void collectsTemperature() throws IOException {
+        checkSensor(sensor().setTemperatureSensor(TemperatureSensorProto.newBuilder()
+                .setTemperatureC(0).setTemperatureF(32)), new TemperatureSensorAvro(0, 32));
+    }
+
+    @Test
+    void addsDevice() throws IOException {
+        checkHub(hub().setDeviceAdded(DeviceAddedEventProto.newBuilder()
+                .setId("s").setType(DeviceTypeProto.LIGHT_SENSOR)), new DeviceAddedEventAvro("s", DeviceTypeAvro.LIGHT_SENSOR));
+    }
+
+    @Test
+    void removesDevice() throws IOException {
+        checkHub(hub().setDeviceRemoved(DeviceRemovedEventProto.newBuilder().setId("s")),
+                new DeviceRemovedEventAvro("s"));
+    }
+
+    @Test
+    void addsScenarioPreservingFalseZeroAndAbsentValues() throws IOException {
+        var scenario = ScenarioAddedEventProto.newBuilder().setName("Свет")
+                .addCondition(ScenarioConditionProto.newBuilder().setSensorId("s")
+                        .setType(ConditionTypeProto.SWITCH).setOperation(ConditionOperationProto.EQUALS).setBoolValue(false))
+                .addCondition(ScenarioConditionProto.newBuilder().setSensorId("t")
+                        .setType(ConditionTypeProto.TEMPERATURE).setOperation(ConditionOperationProto.LOWER_THAN).setIntValue(0))
+                .addCondition(ScenarioConditionProto.newBuilder().setSensorId("m").setType(ConditionTypeProto.MOTION))
+                .addAction(DeviceActionProto.newBuilder().setSensorId("lamp").setType(ActionTypeProto.ACTIVATE))
+                .addAction(DeviceActionProto.newBuilder().setSensorId("heater").setType(ActionTypeProto.SET_VALUE).setValue(0));
+        checkHub(hub().setScenarioAdded(scenario), new ScenarioAddedEventAvro("Свет", List.of(
+                new ScenarioConditionAvro("s", ConditionTypeAvro.SWITCH, ConditionOperationAvro.EQUALS, false),
+                new ScenarioConditionAvro("t", ConditionTypeAvro.TEMPERATURE, ConditionOperationAvro.LOWER_THAN, 0),
+                new ScenarioConditionAvro("m", ConditionTypeAvro.MOTION, ConditionOperationAvro.EQUALS, null)
+        ), List.of(new DeviceActionAvro("lamp", ActionTypeAvro.ACTIVATE, null),
+                new DeviceActionAvro("heater", ActionTypeAvro.SET_VALUE, 0))));
+    }
+
+    @Test
+    void removesScenario() throws IOException {
+        checkHub(hub().setScenarioRemoved(ScenarioRemovedEventProto.newBuilder().setName("Свет")),
+                new ScenarioRemovedEventAvro("Свет"));
+    }
+
+    @Test
+    void rejectsMissingSensorPayload() {
+        invalid(() -> client.collectSensorEvent(sensor().build()));
+    }
+
+    @Test
+    void rejectsMissingHubPayload() {
+        invalid(() -> client.collectHubEvent(hub().build()));
+    }
+
+    @Test
+    void rejectsBlankSensorId() {
+        invalid(() -> client.collectSensorEvent(sensor().setId(" ")
+                .setSwitchSensor(SwitchSensorProto.getDefaultInstance()).build()));
+    }
+
+    @Test
+    void rejectsUnknownDeviceType() {
+        invalid(() -> client.collectHubEvent(hub().setDeviceAdded(DeviceAddedEventProto.newBuilder()
+                .setId("s").setTypeValue(99)).build()));
+    }
+
+    @Test
+    void rejectsInvalidTimestamp() {
+        invalid(() -> client.collectHubEvent(hub().setTimestamp(Timestamp.newBuilder().setNanos(-1))
+                .setDeviceRemoved(DeviceRemovedEventProto.newBuilder().setId("s")).build()));
+    }
+
+    @Test
+    void suppliesMissingTimestamp() {
+        client.collectHubEvent(hub().clearTimestamp()
+                .setDeviceRemoved(DeviceRemovedEventProto.newBuilder().setId("s")).build());
+        var record = kafka.history().getFirst();
+        assertThat(record.timestamp()).isPositive();
+        assertThat(((HubEventAvro) record.value()).getTimestamp().toEpochMilli()).isEqualTo(record.timestamp());
+    }
+
+    @Test
+    void waitsForKafkaAcknowledgementBeforeCompletingRpc() {
+        try (var delayed = new MockProducer<>(false, new StringSerializer(), serializer)) {
+            var service = new EventService(context.getBean(SensorEventMapper.class),
+                    context.getBean(HubEventMapper.class), new KafkaEventProducer(delayed), TOPICS);
+            var controller = new EventController(service);
+            var responses = new ArrayList<Object>();
+            var event = sensor().setSwitchSensor(SwitchSensorProto.getDefaultInstance()).build();
+            controller.collectSensorEvent(event, new StreamObserver<>() {
+                @Override
+                public void onNext(Empty value) {
+                    responses.add(value);
+                }
+
+                @Override
+                public void onError(Throwable error) {
+                    responses.add(error);
+                }
+
+                @Override
+                public void onCompleted() {
+                    responses.add(Status.OK);
+                }
+            });
+            assertThat(responses).isEmpty();
+            assertThat(delayed.completeNext()).isTrue();
+            assertThat(responses).containsExactly(Empty.getDefaultInstance(), Status.OK);
+        }
+    }
+
+    @Test
+    void reportsUnavailableBroker() {
+        kafka.sendException = new TimeoutException("Broker unavailable");
+        var error = assertThrows(StatusRuntimeException.class, () -> client.collectHubEvent(hub()
+                .setDeviceRemoved(DeviceRemovedEventProto.newBuilder().setId("s")).build()));
+        assertThat(error.getStatus().getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+    }
+
+    private void invalid(Runnable call) {
+        var error = assertThrows(StatusRuntimeException.class, call::run);
+        assertThat(error.getStatus().getCode()).isEqualTo(Status.Code.INVALID_ARGUMENT);
         assertThat(kafka.history()).isEmpty();
     }
 
-    @Test
-    void suppliesMissingTimestampAndReportsKafkaFailure() throws Exception {
-        var result = mvc.perform(post("/events/hubs").contentType(MediaType.APPLICATION_JSON).content("""
-                {"type":"DEVICE_REMOVED","id":"s","hubId":"h"}
-                """)).andExpect(request().asyncStarted()).andReturn();
-        assertThat(kafka.history().getFirst().timestamp()).isNotNull();
-        kafka.errorNext(new TimeoutException("Broker unavailable"));
-        mvc.perform(asyncDispatch(result)).andExpect(status().isServiceUnavailable());
+    private SensorEventProto.Builder sensor() {
+        return SensorEventProto.newBuilder().setId("s").setHubId("h").setTimestamp(TIMESTAMP);
     }
 
-    private void checkSensor(String fields, SpecificRecordBase payload) throws Exception {
-        check("sensors", "\"id\":\"s\"," + fields, TOPICS.sensors(), new SensorEventAvro("s", "h", TIME, payload));
+    private HubEventProto.Builder hub() {
+        return HubEventProto.newBuilder().setHubId("h").setTimestamp(TIMESTAMP);
     }
 
-    private void checkHub(String fields, SpecificRecordBase payload) throws Exception {
-        check("hubs", fields, TOPICS.hubs(), new HubEventAvro("h", TIME, payload));
+    private void checkSensor(SensorEventProto.Builder event, SpecificRecordBase payload) throws IOException {
+        assertThat(client.collectSensorEvent(event.build())).isEqualTo(Empty.getDefaultInstance());
+        check(TOPICS.sensors(), new SensorEventAvro("s", "h", TIME, payload));
     }
 
-    private void check(String path, String fields, String topic, SpecificRecordBase expected) throws Exception {
-        String body = """
-                {"hubId":"h","timestamp":"%s",%s}
-                """.formatted(TIME, fields);
-        var result = mvc.perform(post("/events/" + path).contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(request().asyncStarted()).andReturn();
-        assertThat(kafka.completeNext()).isTrue();
-        mvc.perform(asyncDispatch(result)).andExpect(status().isOk());
+    private void checkHub(HubEventProto.Builder event, SpecificRecordBase payload) throws IOException {
+        assertThat(client.collectHubEvent(event.build())).isEqualTo(Empty.getDefaultInstance());
+        check(TOPICS.hubs(), new HubEventAvro("h", TIME, payload));
+    }
+
+    private void check(String topic, SpecificRecordBase expected) throws IOException {
         assertThat(kafka.history()).hasSize(1);
         var record = kafka.history().getFirst();
         assertThat(record.topic()).isEqualTo(topic);
