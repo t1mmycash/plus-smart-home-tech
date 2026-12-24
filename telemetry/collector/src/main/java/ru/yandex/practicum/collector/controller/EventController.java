@@ -1,7 +1,9 @@
 package ru.yandex.practicum.collector.controller;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.common.KafkaException;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -16,6 +18,7 @@ import ru.yandex.practicum.collector.service.EventService;
 
 import java.util.concurrent.CompletableFuture;
 
+@Slf4j
 @RestController
 @RequestMapping("/events")
 @RequiredArgsConstructor
@@ -34,6 +37,8 @@ public class EventController {
 
     @ExceptionHandler(KafkaException.class)
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
-    public void kafkaUnavailable() {
+    public void kafkaUnavailable(HttpServletRequest request, KafkaException exception) {
+        log.warn("Returning HTTP 503 for {} {} after Kafka failure: {}",
+                request.getMethod(), request.getRequestURI(), exception.getClass().getSimpleName());
     }
 }
