@@ -34,13 +34,18 @@ public class KafkaConfig {
     }
 
     @Bean(destroyMethod = "")
-    public Producer<String, SpecificRecordBase> snapshotProducer(@Value("${spring.kafka.bootstrap-servers}") String brokers) {
+    public Producer<String, SpecificRecordBase> snapshotProducer(
+            @Value("${spring.kafka.bootstrap-servers}") String brokers,
+            @Value("${aggregator.kafka.producer.linger-ms}") int linger,
+            @Value("${aggregator.kafka.producer.max-block-ms}") int maxBlock,
+            @Value("${aggregator.kafka.producer.request-timeout-ms}") int requestTimeout,
+            @Value("${aggregator.kafka.producer.delivery-timeout-ms}") int deliveryTimeout) {
         return new KafkaProducer<>(Map.of(
                 ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, brokers,
-                ProducerConfig.LINGER_MS_CONFIG, 5,
-                ProducerConfig.MAX_BLOCK_MS_CONFIG, 5000,
-                ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 10000,
-                ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 20000
+                ProducerConfig.LINGER_MS_CONFIG, linger,
+                ProducerConfig.MAX_BLOCK_MS_CONFIG, maxBlock,
+                ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, requestTimeout,
+                ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, deliveryTimeout
         ), new StringSerializer(), new AvroSerializer());
     }
 }
