@@ -1,29 +1,31 @@
 package ru.yandex.practicum.collector.mapper;
 
 import org.springframework.stereotype.Component;
-import ru.yandex.practicum.collector.model.sensor.ClimateSensorEvent;
-import ru.yandex.practicum.collector.model.sensor.LightSensorEvent;
-import ru.yandex.practicum.collector.model.sensor.MotionSensorEvent;
-import ru.yandex.practicum.collector.model.sensor.SensorEvent;
-import ru.yandex.practicum.collector.model.sensor.SwitchSensorEvent;
-import ru.yandex.practicum.collector.model.sensor.TemperatureSensorEvent;
-import ru.yandex.practicum.kafka.telemetry.event.ClimateSensorAvro;
-import ru.yandex.practicum.kafka.telemetry.event.LightSensorAvro;
-import ru.yandex.practicum.kafka.telemetry.event.MotionSensorAvro;
+import ru.yandex.practicum.collector.handler.sensor.SensorEventHandler;
+import ru.yandex.practicum.grpc.telemetry.event.SensorEventProto;
+import ru.yandex.practicum.grpc.telemetry.event.SensorEventProto.PayloadCase;
 import ru.yandex.practicum.kafka.telemetry.event.SensorEventAvro;
-import ru.yandex.practicum.kafka.telemetry.event.SwitchSensorAvro;
-import ru.yandex.practicum.kafka.telemetry.event.TemperatureSensorAvro;
+
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Component
 public class SensorEventMapper {
-    public SensorEventAvro toAvro(SensorEvent event) {
-        var payload = switch (event) {
-            case ClimateSensorEvent e -> new ClimateSensorAvro(e.getTemperatureC(), e.getHumidity(), e.getCo2Level());
-            case LightSensorEvent e -> new LightSensorAvro(e.getLinkQuality(), e.getLuminosity());
-            case MotionSensorEvent e -> new MotionSensorAvro(e.getLinkQuality(), e.getMotion(), e.getVoltage());
-            case SwitchSensorEvent e -> new SwitchSensorAvro(e.getState());
-            case TemperatureSensorEvent e -> new TemperatureSensorAvro(e.getTemperatureC(), e.getTemperatureF());
-        };
-        return new SensorEventAvro(event.getId(), event.getHubId(), event.getTimestamp(), payload);
+    private final Map<PayloadCase, SensorEventHandler> handlers;
+
+    public SensorEventMapper(List<SensorEventHandler> handlers) {
+        this.handlers = handlers.stream()
+                .collect(Collectors.toUnmodifiableMap(SensorEventHandler::getMessageType, Function.identity()));
+    }
+
+    public SensorEventAvro toAvro(SensorEventProto event) {
+        var handler = handlers.get(event.getPayloadCase());
+        if (handler == null) {
+            throw new IllegalArgumentException("Missing sensor event payload");
+        }
+        return new SensorEventAvro(EventFields.id(event.getId()), EventFields.id(event.getHubId()),
+                EventFields.timestamp(event.hasTimestamp() ? event.getTimestamp() : null), handler.handle(event));
     }
 }
