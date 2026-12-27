@@ -1,0 +1,16 @@
+spring:
+  kafka:
+    bootstrap-servers: localhost:9092
+
+aggregator:
+  kafka:
+    group-id: telemetry-aggregator
+    auto-offset-reset: earliest
+    poll-timeout: 500ms
+    sensors-topic: telemetry.sensors.v1
+    snapshots-topic: telemetry.snapshots.v1
+    producer:
+      linger-ms: 5
+      max-block-ms: 5000
+      request-timeout-ms: 10000
+      delivery-timeout-ms: 20000
