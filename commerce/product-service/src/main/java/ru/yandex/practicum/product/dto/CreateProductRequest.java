@@ -14,6 +14,7 @@ public record CreateProductRequest(
 
         @NotNull(message = "Цена обязательна")
         @DecimalMin(value = "0.01", message = "Цена должна быть больше нуля")
+        @Digits(integer = 17, fraction = 2)
         BigDecimal price,
 
         Long categoryId,
