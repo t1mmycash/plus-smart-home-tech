@@ -1,14 +1,17 @@
 package ru.yandex.practicum.product.controller;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import ru.yandex.practicum.product.dto.*;
 import ru.yandex.practicum.product.service.CatalogService;
 
 import java.util.List;
 
+@Validated
 @RestController
 @RequestMapping("/api")
 @RequiredArgsConstructor
@@ -21,7 +24,7 @@ public class CatalogController {
     }
 
     @GetMapping("/categories/{id}")
-    public CategoryDto getCategory(@PathVariable Long id) {
+    public CategoryDto getCategory(@PathVariable @Positive Long id) {
         return service.getCategory(id);
     }
 
@@ -37,12 +40,12 @@ public class CatalogController {
     }
 
     @GetMapping("/products/{id}")
-    public ProductDto getProduct(@PathVariable Long id) {
+    public ProductDto getProduct(@PathVariable @Positive Long id) {
         return service.getProduct(id);
     }
 
     @GetMapping("/products/category/{categoryId}")
-    public List<ProductDto> byCategory(@PathVariable Long categoryId) {
+    public List<ProductDto> byCategory(@PathVariable @Positive Long categoryId) {
         return service.byCategory(categoryId);
     }
 
@@ -58,7 +61,7 @@ public class CatalogController {
     }
 
     @PatchMapping("/products/{id}")
-    public ProductDto updateProduct(@PathVariable Long id, @Valid @RequestBody UpdateProductRequest request) {
+    public ProductDto updateProduct(@PathVariable @Positive Long id, @Valid @RequestBody UpdateProductRequest request) {
         return service.updateProduct(id, request);
     }
 }

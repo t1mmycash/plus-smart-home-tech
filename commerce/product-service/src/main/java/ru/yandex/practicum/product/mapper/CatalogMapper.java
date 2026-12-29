@@ -1,5 +1,7 @@
 package ru.yandex.practicum.product.mapper;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 import ru.yandex.practicum.product.dto.CategoryDto;
 import ru.yandex.practicum.product.dto.CreateProductRequest;
 import ru.yandex.practicum.product.dto.ProductDto;
@@ -7,10 +9,8 @@ import ru.yandex.practicum.product.dto.UpdateProductRequest;
 import ru.yandex.practicum.product.entity.Category;
 import ru.yandex.practicum.product.entity.Product;
 
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class CatalogMapper {
-    private CatalogMapper() {
-    }
-
     public static CategoryDto toDto(Category category) {
         return category == null ? null : new CategoryDto(category.getId(), category.getName(), category.getDescription());
     }

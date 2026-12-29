@@ -1,15 +1,15 @@
 package ru.yandex.practicum.order.mapper;
 
+import lombok.AccessLevel;
+import lombok.NoArgsConstructor;
 import ru.yandex.practicum.order.dto.CreateOrderRequest;
 import ru.yandex.practicum.order.dto.OrderDto;
 import ru.yandex.practicum.order.dto.OrderItemDto;
 import ru.yandex.practicum.order.entity.Order;
 import ru.yandex.practicum.order.entity.OrderItem;
 
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class OrderMapper {
-    private OrderMapper() {
-    }
-
     public static Order create(CreateOrderRequest request) {
         Order order = new Order(request.customerName(), request.customerEmail());
         request.items().forEach(item ->
