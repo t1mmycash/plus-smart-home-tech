@@ -19,7 +19,7 @@ public final class OrderMapper {
 
     public static OrderDto toDto(Order order) {
         return new OrderDto(order.getId(), order.getCustomerName(), order.getCustomerEmail(),
-                order.getStatus(), order.getTotalPrice(), null, order.getCreatedAt(),
+                order.getStatus(), order.getTotalPrice(), order.getStatusDetails(), order.getCreatedAt(),
                 order.getItems().stream().map(OrderMapper::toDto).toList());
     }
 
