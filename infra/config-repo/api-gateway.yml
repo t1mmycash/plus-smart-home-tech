@@ -1,0 +1,45 @@
+server:
+  port: 8080
+
+spring:
+  cloud:
+    loadbalancer:
+      cache:
+        enabled: false
+    gateway:
+      httpclient:
+        connect-timeout: 1000
+        response-timeout: 5s
+      globalcors:
+        add-to-simple-url-handler-mapping: true
+        cors-configurations:
+          '[/**]':
+            allowedOrigins:
+              - "${WEB_UI_ORIGIN:http://localhost:8443}"
+            allowedMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+            allowedHeaders: [Content-Type, Authorization, Accept]
+            maxAge: 3600
+      default-filters:
+        - name: Retry
+          args:
+            retries: 1
+            methods: GET
+            statuses: BAD_GATEWAY,SERVICE_UNAVAILABLE,GATEWAY_TIMEOUT
+            exceptions: java.io.IOException,java.util.concurrent.TimeoutException
+      routes:
+        - id: catalog
+          uri: lb://product-service
+          predicates:
+            - Path=/api/products/**,/api/categories/**
+        - id: inventory
+          uri: lb://inventory-service
+          predicates:
+            - Path=/api/inventory/**
+        - id: orders
+          uri: lb://order-service
+          predicates:
+            - Path=/api/orders/**
+
+eureka:
+  client:
+    registry-fetch-interval-seconds: 5
