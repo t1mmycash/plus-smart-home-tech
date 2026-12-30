@@ -20,5 +20,6 @@ public record CreateOrderRequest(
         @NotEmpty(message = "Заказ должен содержать хотя бы один товар")
         @Valid
         List<@NotNull OrderItemRequest> items
+        
 ) {
 }
