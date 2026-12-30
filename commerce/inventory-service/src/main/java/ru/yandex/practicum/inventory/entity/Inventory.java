@@ -43,6 +43,14 @@ public class Inventory {
         this.quantity = quantity;
     }
 
+    public void release(int amount) {
+        if (amount <= 0 || amount > reservedQuantity) {
+            throw new IllegalArgumentException("Нельзя снять резерв на " + amount
+                    + " единиц товара " + productId + ". Зарезервировано " + reservedQuantity);
+        }
+        reservedQuantity -= amount;
+    }
+
     public void reserve(int amount) {
         if (amount <= 0) {
             throw new IllegalArgumentException("Количество для резервирования должно быть положительным");

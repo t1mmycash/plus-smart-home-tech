@@ -39,6 +39,11 @@ public class InventoryController {
         return service.update(request);
     }
 
+    @PostMapping("/release")
+    public ReserveResponse release(@Valid @RequestBody ReserveRequest request) {
+        return service.release(request);
+    }
+
     @PostMapping("/reserve")
     public ReserveResponse reserve(@Valid @RequestBody ReserveRequest request) {
         return service.reserve(request);
