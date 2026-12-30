@@ -3,6 +3,9 @@ server:
 
 spring:
   cloud:
+    loadbalancer:
+      cache:
+        enabled: false
     openfeign:
       circuitbreaker:
         enabled: true
@@ -36,3 +39,7 @@ resilience4j:
     configs:
       default:
         timeout-duration: 3s
+
+eureka:
+  client:
+    registry-fetch-interval-seconds: 5
