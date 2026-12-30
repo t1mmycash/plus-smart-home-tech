@@ -43,6 +43,10 @@ public class Order {
         this.customerEmail = customerEmail;
     }
 
+    public void confirm() {
+        status = "CONFIRMED";
+    }
+
     public void addItem(Long productId, String productName, int quantity, BigDecimal price) {
         items.add(new OrderItem(this, productId, productName, quantity, price));
         totalPrice = totalPrice.add(price.multiply(BigDecimal.valueOf(quantity)));

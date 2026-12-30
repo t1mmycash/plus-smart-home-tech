@@ -1,5 +1,6 @@
 package ru.yandex.practicum.order.exception;
 
+import feign.FeignException;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -41,6 +42,20 @@ public class GlobalExceptionHandler {
     public ErrorResponse handleBadRequest(Exception e) {
         log.warn("Некорректное тело или параметры запроса: {}", e.getClass().getSimpleName());
         return new ErrorResponse(HttpStatus.BAD_REQUEST.value(), "Некорректное тело или параметры запроса");
+    }
+
+    @ExceptionHandler(OrderConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse handleConflict(OrderConflictException e) {
+        log.warn("Ошибка оформления заказа: {}", e.getMessage());
+        return new ErrorResponse(HttpStatus.CONFLICT.value(), e.getMessage());
+    }
+
+    @ExceptionHandler(FeignException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ErrorResponse handleDependencyFailure(FeignException e) {
+        log.error("Ошибка обращения к сервису магазина, статус {}", e.status(), e);
+        return new ErrorResponse(HttpStatus.SERVICE_UNAVAILABLE.value(), "Сервис магазина временно недоступен");
     }
 
     @ExceptionHandler(Exception.class)

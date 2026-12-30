@@ -49,6 +49,13 @@ public class InventoryService {
         return new ReserveResponse(true, inventory.getAvailableQuantity(), "Товар зарезервирован");
     }
 
+    @Transactional
+    public ReserveResponse release(ReserveRequest request) {
+        Inventory inventory = find(request.productId());
+        inventory.release(request.quantity());
+        return new ReserveResponse(true, inventory.getAvailableQuantity(), "Резерв снят");
+    }
+
     private Inventory find(Long productId) {
         return repository.findByProductId(productId)
                 .orElseThrow(() -> new NotFoundException("Товар " + productId + " не найден на складе"));
