@@ -28,6 +28,8 @@ public class Order {
     @Column(nullable = false)
     private String status = "CREATED";
 
+    private String statusDetails;
+
     @Column(nullable = false, precision = 38, scale = 2)
     private BigDecimal totalPrice = BigDecimal.ZERO;
 
@@ -41,6 +43,15 @@ public class Order {
     public Order(String customerName, String customerEmail) {
         this.customerName = customerName;
         this.customerEmail = customerEmail;
+    }
+
+    public void awaitConfirmation(String reason) {
+        status = "PENDING_CONFIRMATION";
+        statusDetails = reason;
+    }
+
+    public boolean isConfirmed() {
+        return "CONFIRMED".equals(status);
     }
 
     public void confirm() {

@@ -8,6 +8,7 @@ import ru.yandex.practicum.order.client.ProductClient;
 import ru.yandex.practicum.order.client.ProductClient.Product;
 import ru.yandex.practicum.order.dto.CreateOrderRequest;
 import ru.yandex.practicum.order.dto.OrderItemRequest;
+import ru.yandex.practicum.order.exception.DependencyUnavailableException;
 import ru.yandex.practicum.order.exception.OrderConflictException;
 import ru.yandex.practicum.order.repository.OrderRepository;
 
@@ -72,5 +73,34 @@ class RemoteOrderFulfillmentTest {
         assertThrows(IllegalStateException.class, () -> service.create(request));
         verify(inventory).release(first);
         verify(inventory).release(second);
+    }
+
+    @Test
+    void unavailableCatalogKeepsAllPositionsWithoutTrustingClientPrices() {
+        when(products.getProduct(1L)).thenThrow(new DependencyUnavailableException("Каталог недоступен", null));
+
+        var order = fulfillment.prepare(request);
+        assertEquals("PENDING_CONFIRMATION", order.getStatus());
+        assertEquals("Каталог недоступен", order.getStatusDetails());
+        assertEquals(2, order.getItems().size());
+        assertEquals(2, order.getItems().getFirst().getQuantity());
+        assertEquals(BigDecimal.ZERO, order.getTotalPrice());
+        verifyNoInteractions(inventory);
+    }
+
+    @Test
+    void warehouseFailureKeepsCatalogSnapshotAndReleasesOnlyConfirmedReservations() {
+        prepareCatalog();
+        when(inventory.reserve(second)).thenThrow(new DependencyUnavailableException("Склад недоступен", null));
+        when(inventory.release(first)).thenReturn(new Result(true));
+
+        var order = fulfillment.prepare(request);
+        assertEquals("PENDING_CONFIRMATION", order.getStatus());
+        assertEquals("Склад недоступен", order.getStatusDetails());
+        assertEquals(BigDecimal.valueOf(21), order.getTotalPrice());
+        assertEquals("Реле", order.getItems().getLast().getProductName());
+        fulfillment.release(order);
+        verify(inventory).release(first);
+        verify(inventory, never()).release(second);
     }
 }
