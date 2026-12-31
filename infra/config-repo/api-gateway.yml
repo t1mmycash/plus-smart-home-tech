@@ -20,6 +20,7 @@ spring:
             allowedHeaders: [Content-Type, Authorization, Accept]
             maxAge: 3600
       default-filters:
+        - RemoveRequestHeader=Authorization
         - name: Retry
           args:
             retries: 1
@@ -39,7 +40,35 @@ spring:
           uri: lb://order-service
           predicates:
             - Path=/api/orders/**
+        - id: product-service-docs
+          uri: lb://product-service
+          predicates:
+            - Path=/product-service/swagger-ui.html,/product-service/swagger-ui/**,/product-service/v3/api-docs,/product-service/v3/api-docs.yaml,/product-service/v3/api-docs/swagger-config
+          filters:
+            - StripPrefix=1
+        - id: inventory-service-docs
+          uri: lb://inventory-service
+          predicates:
+            - Path=/inventory-service/swagger-ui.html,/inventory-service/swagger-ui/**,/inventory-service/v3/api-docs,/inventory-service/v3/api-docs.yaml,/inventory-service/v3/api-docs/swagger-config
+          filters:
+            - StripPrefix=1
+        - id: order-service-docs
+          uri: lb://order-service
+          predicates:
+            - Path=/order-service/swagger-ui.html,/order-service/swagger-ui/**,/order-service/v3/api-docs,/order-service/v3/api-docs.yaml,/order-service/v3/api-docs/swagger-config
+          filters:
+            - StripPrefix=1
 
 eureka:
   client:
     registry-fetch-interval-seconds: 5
+
+app:
+  security:
+    users:
+      - username: ivan
+        password: ivan
+        roles: [USER]
+      - username: anna
+        password: anna
+        roles: [USER, ADMIN]
