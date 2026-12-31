@@ -54,7 +54,9 @@ class ApiGatewayTest {
 
     @Test
     void doesNotRepeatWrites() {
-        client.post().uri("/api/categories").exchange().expectStatus().isEqualTo(503);
+        client.post().uri("/api/categories")
+                .headers(headers -> headers.setBasicAuth("anna", "anna"))
+                .exchange().expectStatus().isEqualTo(503);
         assertEquals(1, CALLS.get());
     }
 
@@ -80,7 +82,9 @@ class ApiGatewayTest {
 
     @Test
     void doesNotProxyUnknownPaths() {
-        client.get().uri("/api/unknown").exchange().expectStatus().isNotFound();
+        client.get().uri("/api/unknown")
+                .headers(headers -> headers.setBasicAuth("anna", "anna"))
+                .exchange().expectStatus().isForbidden();
         assertEquals(0, CALLS.get());
     }
 }
